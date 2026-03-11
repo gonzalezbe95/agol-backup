@@ -6,6 +6,7 @@ from datetime import datetime as dt
 import json
 
 from arcgis.gis import GIS
+from arcgis.features import FeatureLayerCollection
 
 # ─────────────────────────────────────────────
 # Configuration — update these before running
@@ -17,53 +18,74 @@ PASSWORD = "your_password"
 MANIFEST_PATH = r"C:\path\to\your\backups\manifest.json"
 BACKUP_ROOT = r"C:\path\to\your\backups"
 
-# Item IDs of feature layers to skip (e.g. join views, unsupported layers)
+
+# Item IDs to skip
 SKIP_IDS = [
     # "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",  # Layer name here
     # "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",  # Layer name here
 ]
-# ─────────────────────────────────────────────
 
 try:
     agol = GIS(AGOL_URL, USERNAME, PASSWORD, verify_cert=False)
-    print("Successfully logged into ArcGIS Online")
+    print("Logging into Puyallup Tribe GIS - Service ArcGIS Online Account")
 except Exception as e:
-    print(f"Unable to login: {e}")
+    print("Unable to login. Invalid username or password")
 
 org_content = agol.content.search(
     query="", item_type="Feature Layer", max_items=1000, outside_org=False
 )
 
 # Load manifest once before the loop
-if os.path.exists(MANIFEST_PATH):
-    with open(MANIFEST_PATH, "r") as f:
+if os.path.exists(manifest_path):
+    with open(manifest_path, "r") as f:
         manifest = json.load(f)
 else:
     manifest = {}
 
+
+def get_last_edit_date(fl):
+    """Get lastEditDate from layer or table level editingInfo."""
+    try:
+        flc = FeatureLayerCollection(fl.url, agol)
+        for layer in flc.layers + flc.tables:
+            editing_info = layer.properties.get("editingInfo")
+            if editing_info:
+                last_edit = editing_info.get("lastEditDate")
+                if last_edit:
+                    return last_edit
+    except Exception:
+        pass
+    return None
+
+
 for fl in org_content:
     try:
         # Skip excluded item IDs
-        if fl.id in SKIP_IDS:
+        if fl.id in skip_ids:
             print(f"Skipping excluded item: {fl.title}")
             continue
 
-        modified_timestamp_sec = fl.modified / 1000.0
-        modified_date = dt.fromtimestamp(modified_timestamp_sec)
+        # Get lastEditDate from feature service
+        last_edit_date = get_last_edit_date(fl)
 
-        last_modified = manifest.get(fl.id, {}).get("agol_modified")
+        if last_edit_date is None:
+            print(f"Could not retrieve editingInfo for: {fl.title} — skipping")
+            continue
 
-        if fl.modified == last_modified:
+        last_edit_readable = dt.fromtimestamp(last_edit_date / 1000.0)
+        last_known_edit = manifest.get(fl.id, {}).get("last_edit_date")
+
+        if last_edit_date == last_known_edit:
             print(f"No changes detected for: {fl.title} — skipping")
 
         else:
             print(
-                f"Feature Layer: {fl.title} was last modified on {modified_date}, backing up data in process..."
+                f"Feature Layer: {fl.title} was last modified on {last_edit_readable}, backing up data in process..."
             )
 
             # Create timestamped folder
             today = dt.now().strftime("%Y-%m-%d")
-            dated_folder = os.path.join(BACKUP_ROOT, today)
+            dated_folder = os.path.join(backup_root, today)
             os.makedirs(dated_folder, exist_ok=True)
 
             # Export and download zip
@@ -75,10 +97,10 @@ for fl in org_content:
             manifest[fl.id] = {
                 "title": fl.title,
                 "last_backup": today,
-                "agol_modified": fl.modified,
+                "last_edit_date": last_edit_date,
             }
 
-            with open(MANIFEST_PATH, "w") as f:
+            with open(manifest_path, "w") as f:
                 json.dump(manifest, f, indent=2)
 
             print(f"Backup complete: {fl.title} → {dated_folder}")
