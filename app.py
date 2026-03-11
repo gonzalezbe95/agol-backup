@@ -27,7 +27,7 @@ SKIP_IDS = [
 
 try:
     agol = GIS(AGOL_URL, USERNAME, PASSWORD, verify_cert=False)
-    print("Logging into Puyallup Tribe GIS - Service ArcGIS Online Account")
+    print("Logging in")
 except Exception as e:
     print("Unable to login. Invalid username or password")
 
